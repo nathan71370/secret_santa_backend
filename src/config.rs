@@ -25,6 +25,9 @@ pub struct Config {
     pub auth_login_url: String,
     /// Origine publique du SSO, qui sert les photos de profil au navigateur.
     pub auth_public_url: String,
+    /// Jeton de service présenté au SSO pour lire l'annuaire (comptes et
+    /// adresses). `None` : l'annuaire ne peut pas être relu, le reste marche.
+    pub auth_directory_token: Option<String>,
     pub public_origin: String,
     pub admin_email: String,
     /// `None` seulement en développement : les mails sont alors journalisés.
@@ -44,6 +47,9 @@ pub enum ConfigError {
     #[error("AUTH_DEV_USER court-circuite le SSO : interdit sans APP_ENV=development")]
     DevUserInProduction,
 }
+
+/// Même plancher que `DIRECTORY_TOKEN` côté limperiam-auth.
+const MIN_DIRECTORY_TOKEN_LENGTH: usize = 32;
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -96,6 +102,22 @@ impl Config {
             None => return Err(ConfigError::Missing("SMTP_HOST")),
         };
 
+        // Le SSO refuse de démarrer avec un jeton plus court : une valeur
+        // tronquée au copier-coller est signalée ici plutôt qu'au premier
+        // tirage. La valeur elle-même n'est jamais reprise dans l'erreur.
+        let auth_directory_token = match var("AUTH_DIRECTORY_TOKEN") {
+            Some(t) if t.chars().count() < MIN_DIRECTORY_TOKEN_LENGTH => {
+                return Err(ConfigError::Invalid(
+                    "AUTH_DIRECTORY_TOKEN",
+                    format!(
+                        "{} caractères, il en faut au moins {MIN_DIRECTORY_TOKEN_LENGTH}",
+                        t.chars().count()
+                    ),
+                ));
+            }
+            other => other,
+        };
+
         let mail_delay_ms: u64 = match var("MAIL_DELAY_MS") {
             None => 1000,
             Some(v) => v
@@ -112,6 +134,7 @@ impl Config {
             auth_url: url("AUTH_URL", "http://limperiam-auth:3000"),
             auth_login_url: url("AUTH_LOGIN_URL", "https://auth.limperiam.com/login"),
             auth_public_url: url("AUTH_PUBLIC_URL", "https://auth.limperiam.com"),
+            auth_directory_token,
             public_origin: url("PUBLIC_ORIGIN", "https://santa.limperiam.com"),
             admin_email,
             smtp,
@@ -172,6 +195,7 @@ mod tests {
         assert_eq!(c.admin_email, "nathan@x.fr");
         assert_eq!(c.mail_delay, std::time::Duration::from_millis(1000));
         assert!(!c.dev_mode);
+        assert_eq!(c.auth_directory_token, None);
         let smtp = c.smtp.unwrap();
         assert_eq!(smtp.port, 587);
         assert_eq!(smtp.user, None);
@@ -250,6 +274,54 @@ mod tests {
         ]))
         .unwrap();
         assert!(!c.dev_user.unwrap().is_admin);
+    }
+
+    #[test]
+    fn jeton_d_annuaire_lu_et_nettoye() {
+        let token = "t".repeat(48);
+        let padded = format!("  {token}\n");
+        let mut env = PROD.to_vec();
+        env.push(("AUTH_DIRECTORY_TOKEN", &padded));
+        let c = Config::from_lookup(lookup(&env)).unwrap();
+        assert_eq!(c.auth_directory_token.as_deref(), Some(token.as_str()));
+    }
+
+    #[test]
+    fn jeton_d_annuaire_vide_compte_comme_absent() {
+        let mut env = PROD.to_vec();
+        env.push(("AUTH_DIRECTORY_TOKEN", "   "));
+        let c = Config::from_lookup(lookup(&env)).unwrap();
+        assert_eq!(c.auth_directory_token, None);
+    }
+
+    #[test]
+    fn jeton_d_annuaire_trop_court_refuse_sans_le_citer() {
+        let short = "s".repeat(31);
+        let mut env = PROD.to_vec();
+        env.push(("AUTH_DIRECTORY_TOKEN", &short));
+        let err = Config::from_lookup(lookup(&env)).unwrap_err();
+        assert!(matches!(
+            &err,
+            ConfigError::Invalid("AUTH_DIRECTORY_TOKEN", detail) if detail.contains("31")
+        ));
+        assert!(!err.to_string().contains(&short));
+
+        let exact = "s".repeat(32);
+        let mut env = PROD.to_vec();
+        env.push(("AUTH_DIRECTORY_TOKEN", &exact));
+        assert!(Config::from_lookup(lookup(&env)).is_ok());
+    }
+
+    #[test]
+    fn utilisateur_de_dev_sans_jeton_d_annuaire() {
+        let c = Config::from_lookup(lookup(&[
+            ("ADMIN_EMAIL", "a@x.fr"),
+            ("APP_ENV", "development"),
+            ("AUTH_DEV_USER", "a@x.fr,A,admin"),
+        ]))
+        .unwrap();
+        assert!(c.dev_user.is_some());
+        assert_eq!(c.auth_directory_token, None);
     }
 
     #[test]

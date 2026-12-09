@@ -47,10 +47,18 @@ async fn main() -> ExitCode {
             );
             Arc::new(DevAuthClient::new(user.clone()))
         }
-        None => Arc::new(HttpAuthClient::new(
-            config.auth_url.clone(),
-            Duration::from_secs(60),
-        )),
+        None => {
+            if config.auth_directory_token.is_none() {
+                tracing::warn!(
+                    "AUTH_DIRECTORY_TOKEN absent : l'annuaire du SSO ne sera pas relu (liste des comptes, création d'édition)"
+                );
+            }
+            Arc::new(HttpAuthClient::new(
+                config.auth_url.clone(),
+                Duration::from_secs(60),
+                config.auth_directory_token.clone(),
+            ))
+        }
     };
 
     let mailer: Arc<dyn Mailer> = match (&config.smtp, config.dev_mode) {

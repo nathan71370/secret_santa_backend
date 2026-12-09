@@ -24,7 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -40,6 +40,10 @@ pub struct FakeAuth {
     pub down: AtomicBool,
     /// Annuaire seul indisponible, les sessions répondent.
     pub directory_down: AtomicBool,
+    /// Comme un serveur sans `AUTH_DIRECTORY_TOKEN`.
+    pub directory_unconfigured: AtomicBool,
+    /// Nombre de lectures de l'annuaire.
+    pub directory_reads: AtomicUsize,
 }
 
 #[async_trait]
@@ -51,14 +55,18 @@ impl AuthClient for FakeAuth {
         Ok(self.sessions.lock().unwrap().get(token).cloned())
     }
 
-    async fn list_users(&self, token: &str, _app: &str) -> Result<Vec<SsoUser>, AuthError> {
+    // Comme le vrai client : le jeton de service ouvre l'annuaire quelle que
+    // soit la personne connectée. C'est aux routes de garder l'appel derrière
+    // leur contrôle d'admin — `directory_reads` permet de le vérifier.
+    async fn list_users(&self, _app: &str) -> Result<Vec<SsoUser>, AuthError> {
+        self.directory_reads.fetch_add(1, Ordering::SeqCst);
         if self.down.load(Ordering::SeqCst) || self.directory_down.load(Ordering::SeqCst) {
             return Err(AuthError::Unavailable("panne simulée".into()));
         }
-        match self.sessions.lock().unwrap().get(token) {
-            Some(s) if s.is_admin => Ok(self.users.lock().unwrap().clone()),
-            _ => Err(AuthError::Forbidden),
+        if self.directory_unconfigured.load(Ordering::SeqCst) {
+            return Err(AuthError::DirectoryNotConfigured);
         }
+        Ok(self.users.lock().unwrap().clone())
     }
 }
 
@@ -127,6 +135,7 @@ impl TestApp {
             auth_url: "http://sso.test".into(),
             auth_login_url: "https://auth.test/login".into(),
             auth_public_url: "https://auth.test".into(),
+            auth_directory_token: None,
             public_origin: ORIGIN.into(),
             admin_email: "admin@x.fr".into(),
             smtp: None,

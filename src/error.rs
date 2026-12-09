@@ -25,6 +25,10 @@ pub enum ApiError {
     PayloadTooLarge(String),
     #[error("Le service d'identité ne répond pas, réessaie dans un instant.")]
     Upstream,
+    #[error(
+        "L'annuaire du service d'identité est illisible : le jeton d'annuaire (AUTH_DIRECTORY_TOKEN) manque ou est refusé. À corriger dans la configuration du serveur."
+    )]
+    DirectoryNotConfigured,
     #[error("Erreur interne.")]
     Internal(String),
 }
@@ -92,6 +96,9 @@ impl IntoResponse for ApiError {
             ApiError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED"),
             ApiError::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE"),
             ApiError::Upstream => (StatusCode::BAD_GATEWAY, "UPSTREAM"),
+            ApiError::DirectoryNotConfigured => {
+                (StatusCode::SERVICE_UNAVAILABLE, "DIRECTORY_NOT_CONFIGURED")
+            }
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL"),
         };
         if let ApiError::Internal(detail) = &self {

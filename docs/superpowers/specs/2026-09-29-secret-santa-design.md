@@ -87,9 +87,13 @@ Ajout de `GET /api/admin/users?app=<slug>` dans
   les comptes non désactivés.
 - Tests dans le style existant du dépôt.
 
-Le backend Santa l'appelle en relayant le cookie de l'admin (route
-`GET /api/admin/sso-users`). Aucun secret partagé : seul un admin connecté peut
-déclencher la lecture des adresses.
+Le backend Santa l'appelle avec un jeton de service
+(`Authorization: Bearer`, variable `AUTH_DIRECTORY_TOKEN`, égale au
+`DIRECTORY_TOKEN` du SSO), depuis la route `GET /api/admin/sso-users`. Le
+jeton ouvre l'annuaire quelle que soit la personne connectée : c'est le
+contrôle d'admin de Santa (`AdminUser`) qui réserve la lecture des adresses à
+un admin. *(À l'origine, le cookie de l'admin était relayé, sans secret
+partagé ; le SSO ne l'accepte plus sur cette route.)*
 
 L'app `santa` est à déclarer dans le catalogue depuis `/admin` du SSO (URL
 `https://santa.limperiam.com`), ouverte au groupe `potes`.
@@ -161,8 +165,8 @@ gifts (
 ```
 
 - **Création** (admin) : année = année courante (unique), budget, deadline
-  future. Le backend rafraîchit l'instantané SSO (`?app=santa`, avec le cookie
-  admin) puis passe l'édition en `open` et envoie le mail d'ouverture à tous les
+  future. Le backend rafraîchit l'instantané SSO (`?app=santa`, avec le jeton
+  de service) puis passe l'édition en `open` et envoie le mail d'ouverture à tous les
   joueurs `has_access = 1` (tâche de fond, `announced_at` renseigné à la fin).
 - **open** : chaque joueur répond oui/non et peut changer d'avis jusqu'à la
   deadline. L'admin peut répondre à la place de quelqu'un

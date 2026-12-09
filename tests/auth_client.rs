@@ -20,7 +20,7 @@ async fn session_valide_relaie_le_cookie_et_est_mise_en_cache() {
         .mount(&server)
         .await;
 
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
     let s = client.session("tok").await.unwrap().unwrap();
     assert_eq!(
         (s.user_id, s.pseudo.as_str(), s.is_admin),
@@ -40,7 +40,7 @@ async fn cache_expire() {
         .expect(2)
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::ZERO);
+    let client = HttpAuthClient::new(server.uri(), Duration::ZERO, None);
     client.session("tok").await.unwrap();
     client.session("tok").await.unwrap();
 }
@@ -54,7 +54,7 @@ async fn session_inconnue_donne_none() {
         )
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
     assert_eq!(client.session("tok").await, Ok(None));
 }
 
@@ -65,7 +65,7 @@ async fn erreur_serveur_ou_reponse_illisible_donne_unavailable() {
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
     assert!(matches!(
         client.session("a").await,
         Err(AuthError::Unavailable(_))
@@ -76,7 +76,7 @@ async fn erreur_serveur_ou_reponse_illisible_donne_unavailable() {
         .respond_with(ResponseTemplate::new(200).set_body_string("pas du json"))
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
     assert!(matches!(
         client.session("a").await,
         Err(AuthError::Unavailable(_))
@@ -85,20 +85,33 @@ async fn erreur_serveur_ou_reponse_illisible_donne_unavailable() {
 
 #[tokio::test]
 async fn sso_injoignable_donne_unavailable() {
-    let client = HttpAuthClient::new("http://127.0.0.1:1", Duration::from_secs(60));
+    let client = HttpAuthClient::new("http://127.0.0.1:1", Duration::from_secs(60), None);
     assert!(matches!(
         client.session("a").await,
         Err(AuthError::Unavailable(_))
     ));
 }
 
+const DIRECTORY_TOKEN: &str = "jeton-d-annuaire-de-test-0123456789abcdef";
+
+fn directory_client(server: &MockServer) -> HttpAuthClient {
+    HttpAuthClient::new(
+        server.uri(),
+        Duration::from_secs(60),
+        Some(DIRECTORY_TOKEN.to_string()),
+    )
+}
+
 #[tokio::test]
-async fn list_users_filtre_par_app_et_relaie_le_cookie() {
+async fn list_users_filtre_par_app_et_presente_le_jeton_de_service() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/admin/users"))
         .and(query_param("app", "santa"))
-        .and(header("cookie", "lim_session=admin"))
+        .and(header(
+            "authorization",
+            format!("Bearer {DIRECTORY_TOKEN}").as_str(),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "users": [
             { "userId": 1, "email": "a@x.fr", "pseudo": "A", "avatarPath": "/avatars/1.jpg" },
             { "userId": 2, "email": "b@x.fr", "pseudo": "B", "avatarPath": null },
@@ -106,8 +119,7 @@ async fn list_users_filtre_par_app_et_relaie_le_cookie() {
         ] })))
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
-    let users = client.list_users("admin", "santa").await.unwrap();
+    let users = directory_client(&server).list_users("santa").await.unwrap();
     assert_eq!(
         users.iter().map(|u| u.user_id).collect::<Vec<_>>(),
         [1, 2, 3]
@@ -122,17 +134,73 @@ async fn list_users_filtre_par_app_et_relaie_le_cookie() {
 }
 
 #[tokio::test]
-async fn list_users_refuse_un_non_admin() {
+async fn list_users_n_envoie_aucun_cookie() {
     let server = MockServer::start().await;
     Mock::given(path("/api/admin/users"))
-        .respond_with(ResponseTemplate::new(403))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "users": [] })))
         .mount(&server)
         .await;
-    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60));
+    directory_client(&server).list_users("santa").await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].headers.contains_key("cookie"));
+}
+
+#[tokio::test]
+async fn list_users_sans_jeton_configure_n_appelle_pas_le_sso() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/admin/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "users": [] })))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
     assert_eq!(
-        client.list_users("pote", "santa").await,
-        Err(AuthError::Forbidden)
+        client.list_users("santa").await,
+        Err(AuthError::DirectoryNotConfigured)
     );
+}
+
+#[tokio::test]
+async fn sans_jeton_d_annuaire_les_sessions_marchent_toujours() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/session"))
+        .and(header("cookie", "lim_session=tok"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session_body()))
+        .mount(&server)
+        .await;
+    let client = HttpAuthClient::new(server.uri(), Duration::from_secs(60), None);
+    assert!(client.session("tok").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn list_users_jeton_refuse_par_le_sso() {
+    for status in [401, 403] {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/admin/users"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            directory_client(&server).list_users("santa").await,
+            Err(AuthError::Forbidden)
+        );
+    }
+}
+
+#[tokio::test]
+async fn list_users_limite_ou_en_panne_donne_unavailable() {
+    for status in [429, 500] {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/admin/users"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        assert!(matches!(
+            directory_client(&server).list_users("santa").await,
+            Err(AuthError::Unavailable(_))
+        ));
+    }
 }
 
 #[tokio::test]
@@ -145,5 +213,6 @@ async fn client_de_dev() {
     let s = client.session("peu importe").await.unwrap().unwrap();
     assert!(s.is_admin);
     assert_eq!(s.apps, ["santa"]);
-    assert_eq!(client.list_users("x", "santa").await.unwrap().len(), 1);
+    // Pas de jeton en développement : l'annuaire de dev répond quand même.
+    assert_eq!(client.list_users("santa").await.unwrap().len(), 1);
 }

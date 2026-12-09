@@ -435,3 +435,83 @@ async fn inscription_refusee_des_que_l_edition_n_est_plus_ouverte() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+// --- Annuaire lu avec le jeton de service ---
+//
+// Le jeton ouvre l'annuaire quelle que soit la personne connectée : rien ne
+// doit le faire lire pour quelqu'un qui n'a pas passé le contrôle d'admin.
+
+#[tokio::test]
+async fn un_non_admin_ne_declenche_jamais_la_lecture_de_l_annuaire() {
+    let app = TestApp::new().await;
+    let pote = app.login(2, "Bob", false);
+
+    let (status, _) = app.get("/api/admin/sso-users", &pote).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app.get("/api/admin/players", &pote).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .post(
+            "/api/admin/editions",
+            &pote,
+            json!({ "budgetEur": 30, "deadline": in_days(&app, 10) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // La liste des joueurs est ouverte à tous, mais seul un admin la fait
+    // précéder d'une relecture de l'annuaire.
+    let (status, _) = app.get("/api/players", &pote).await;
+    assert_eq!(status, StatusCode::OK);
+    // Sans session du tout.
+    let (status, _) = app.get("/api/admin/sso-users", "inconnu").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(app.auth.directory_reads.load(Ordering::SeqCst), 0);
+
+    let admin = app.login(1, "Nathan", true);
+    let (status, _) = app.get("/api/admin/sso-users", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app.auth.directory_reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn sans_jeton_d_annuaire_erreur_claire_sur_l_annuaire_seulement() {
+    let app = TestApp::new().await;
+    let admin = app.login(1, "Nathan", true);
+    app.auth
+        .directory_unconfigured
+        .store(true, Ordering::SeqCst);
+
+    let (status, body) = app.get("/api/admin/sso-users", &admin).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "DIRECTORY_NOT_CONFIGURED");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("AUTH_DIRECTORY_TOKEN")
+    );
+
+    // Créer une édition sans annuaire enverrait l'annonce à une liste
+    // périmée : refusé de la même façon, rien n'est créé.
+    let (status, body) = app
+        .post(
+            "/api/admin/editions",
+            &admin,
+            json!({ "budgetEur": 30, "deadline": in_days(&app, 10) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "DIRECTORY_NOT_CONFIGURED");
+    let (_, current) = app.get("/api/editions/current", &admin).await;
+    assert!(current.is_null() || current.get("id").is_none());
+
+    // Le reste du site ne dépend pas du jeton.
+    let (status, _) = app.get("/api/me", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, players) = app.get("/api/players", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(players.is_array());
+    let (status, _) = app.get("/api/admin/players", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+}

@@ -37,6 +37,11 @@ services:
       AUTH_LOGIN_URL: ${AUTH_LOGIN_URL:-https://auth.limperiam.com/login}
       # Origine publique du SSO : préfixe des photos de profil, chargées par le navigateur.
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-https://auth.limperiam.com}
+      # Jeton de service pour lire l'annuaire du SSO (comptes et adresses) :
+      # même valeur que DIRECTORY_TOKEN côté limperiam-auth, 32 caractères au
+      # moins (openssl rand -hex 32). Vide : le service démarre, mais l'admin
+      # ne peut ni relire l'annuaire ni créer d'édition.
+      AUTH_DIRECTORY_TOKEN: ${AUTH_DIRECTORY_TOKEN:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://santa.limperiam.com}
       TZ: ${TZ:-Europe/Paris}
       RUST_LOG: ${RUST_LOG:-info}

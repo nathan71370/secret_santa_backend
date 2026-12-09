@@ -11,8 +11,6 @@ pub struct CurrentUser {
     /// URL absolue de la photo de profil, `None` sans photo.
     pub avatar_url: Option<String>,
     pub is_admin: bool,
-    /// Jeton du cookie SSO, relayé pour lire l'annuaire au nom de l'admin.
-    pub token: String,
 }
 
 pub struct AdminUser(pub CurrentUser);
@@ -99,7 +97,6 @@ impl FromRequestParts<AppState> for CurrentUser {
                 session.avatar_path.as_deref(),
             ),
             is_admin: session.is_admin,
-            token,
         })
     }
 }

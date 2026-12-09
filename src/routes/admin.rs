@@ -25,7 +25,19 @@ use serde::{Deserialize, Serialize};
 
 fn auth_error(e: AuthError) -> ApiError {
     match e {
-        AuthError::Forbidden => ApiError::Forbidden,
+        // Ni l'un ni l'autre n'est un refus de la personne (elle a déjà passé
+        // le contrôle d'admin) : c'est le jeton de service qui manque ou qui
+        // ne correspond pas à celui du SSO.
+        AuthError::DirectoryNotConfigured => {
+            tracing::error!("annuaire SSO illisible : AUTH_DIRECTORY_TOKEN n'est pas défini");
+            ApiError::DirectoryNotConfigured
+        }
+        AuthError::Forbidden => {
+            tracing::error!(
+                "annuaire SSO illisible : jeton refusé (AUTH_DIRECTORY_TOKEN doit valoir le DIRECTORY_TOKEN de limperiam-auth)"
+            );
+            ApiError::DirectoryNotConfigured
+        }
         AuthError::Unavailable(detail) => {
             tracing::warn!(%detail, "annuaire SSO indisponible");
             ApiError::Upstream
@@ -68,13 +80,14 @@ fn validate_deadline(state: &AppState, deadline: DateTime<Utc>) -> ApiResult<()>
     Ok(())
 }
 
-/// Rafraîchit l'instantané des comptes ayant accès à l'app, au nom de l'admin.
-pub(super) async fn refresh_directory(state: &AppState, admin: &AdminUser) -> ApiResult<()> {
-    let users = state
-        .auth
-        .list_users(&admin.0.token, APP_SLUG)
-        .await
-        .map_err(auth_error)?;
+/// Rafraîchit l'instantané des comptes ayant accès à l'app.
+///
+/// Le paramètre `AdminUser` est la garde, pas une donnée : l'annuaire se lit
+/// avec le jeton de service, qui l'ouvre quelle que soit la personne
+/// connectée. Exiger ici la preuve du contrôle d'admin empêche d'appeler
+/// cette fonction depuis une route ouverte à tout le monde.
+pub(super) async fn refresh_directory(state: &AppState, _admin: &AdminUser) -> ApiResult<()> {
+    let users = state.auth.list_users(APP_SLUG).await.map_err(auth_error)?;
     players::sync_access(&state.pool, &users, state.now()).await?;
     Ok(())
 }

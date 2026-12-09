@@ -40,6 +40,7 @@ cargo clippy --all-targets -- -D warnings
 | `SMTP_USER` / `SMTP_PASS` | non | — | |
 | `AUTH_URL` | non | `http://limperiam-auth:3000` | SSO, par le réseau Docker |
 | `AUTH_LOGIN_URL` | non | `https://auth.limperiam.com/login` | Renvoyé au front sur 401 |
+| `AUTH_DIRECTORY_TOKEN` | oui en production | — | Jeton de service présenté au SSO (`Authorization: Bearer`) pour lire l'annuaire, adresses comprises : même valeur que `DIRECTORY_TOKEN` côté `limperiam-auth`, 32 caractères au moins (`openssl rand -hex 32`). Absent : le service démarre, mais la page des comptes et la création d'édition répondent 503 `DIRECTORY_NOT_CONFIGURED`. Inutile avec `AUTH_DEV_USER` |
 | `AUTH_PUBLIC_URL` | non | `https://auth.limperiam.com` | Origine publique du SSO : préfixe des photos de profil (`avatarUrl`), chargées directement par le navigateur avec le cookie SSO |
 | `PUBLIC_ORIGIN` | non | `https://santa.limperiam.com` | Contrôle `Origin`, liens des mails |
 | `DATABASE_PATH` | non | `/data/santa.db` | |
@@ -54,11 +55,13 @@ cargo clippy --all-targets -- -D warnings
 
 ## Mise en service
 
-1. Déployer `limperiam-auth` avec la route `GET /api/admin/users`, puis dans
+1. Déployer `limperiam-auth` avec la route `GET /api/admin/users` et un
+   `DIRECTORY_TOKEN` (`openssl rand -hex 32`), puis dans
    `https://auth.limperiam.com/admin` créer l'application `santa`
    (URL `https://santa.limperiam.com`), ouverte aux groupes `potes` et `admin`.
 2. Komodo : Stack `secret_santa_backend` sur ce dépôt (`compose.yaml`), avec
-   `ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_FROM` (+ `SMTP_USER`/`SMTP_PASS`).
+   `ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_FROM` (+ `SMTP_USER`/`SMTP_PASS`) et
+   `AUTH_DIRECTORY_TOKEN` (la valeur du `DIRECTORY_TOKEN` de l'étape 1).
    Déployer ; vérifier `https://santa.limperiam.com/api/health` → `ok`.
 3. Déployer le Stack `secret_santa_frontend`.
 4. Dans l'admin du site : importer le `players.txt` de l'an dernier. Si
