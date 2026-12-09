@@ -1,0 +1,23 @@
+# Dependabot only opens pull requests: nothing reaches production until one is merged.
+# Security fixes are proposed as soon as they exist. Routine updates come once a week,
+# grouped, and only for versions that have been out for a few days (cooldown).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
