@@ -12,11 +12,12 @@ services:
       - traefik
 
     # Pas de `ports:` : Traefik joint le conteneur par le réseau `traefik`.
-    # Même hôte que le frontend : seul `/api` arrive ici, d'où la priorité
-    # explicite, supérieure à celle du routeur du frontend.
+    # Même hôte que le frontend : seuls `/api` et `/auth/` (connexion OpenID
+    # Connect) arrivent ici, d'où la priorité explicite, supérieure à celle du
+    # routeur du frontend.
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.secret-santa-backend.rule=Host(`${SANTA_HOST:-santa.limperiam.com}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.secret-santa-backend.rule=Host(`${SANTA_HOST:-santa.limperiam.com}`) && (PathPrefix(`/api`) || PathPrefix(`/auth/`))"
       - "traefik.http.routers.secret-santa-backend.entrypoints=websecure"
       # tls=true sans certresolver : le résolveur par défaut est global à Traefik.
       - "traefik.http.routers.secret-santa-backend.tls=true"
@@ -33,8 +34,20 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       # Doit être un expéditeur autorisé par le fournisseur SMTP.
       SMTP_FROM: ${SMTP_FROM:?expéditeur, ex. Secret Santa <santa@limperiam.com>}
+      # Origine publique du site : URI de redirection OpenID Connect
+      # (`<APP_URL>/auth/callback`), contrôle `Origin`, liens des mails.
+      APP_URL: ${APP_URL:-https://santa.limperiam.com}
+      # Connexion par OpenID Connect. L'émetteur est l'URL publique du
+      # fournisseur, telle qu'il la publie : le conteneur doit pouvoir la
+      # joindre (découverte, jetons), le navigateur aussi.
+      OIDC_ISSUER: ${OIDC_ISSUER:?émetteur OpenID Connect, ex. https://auth.example.com}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-santa}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?secret du client OpenID Connect}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email groups}
+      # Groupe (revendication `groups`) dont les membres sont administrateurs.
+      OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-admin}
+      # Adresse interne du SSO : annuaire seulement (jeton de service).
       AUTH_URL: ${AUTH_URL:-http://limperiam-auth:3000}
-      AUTH_LOGIN_URL: ${AUTH_LOGIN_URL:-https://auth.limperiam.com/login}
       # Origine publique du SSO : préfixe des photos de profil, chargées par le navigateur.
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-https://auth.limperiam.com}
       # Jeton de service pour lire l'annuaire du SSO (comptes et adresses) :
@@ -42,7 +55,6 @@ services:
       # moins (openssl rand -hex 32). Vide : le service démarre, mais l'admin
       # ne peut ni relire l'annuaire ni créer d'édition.
       AUTH_DIRECTORY_TOKEN: ${AUTH_DIRECTORY_TOKEN:-}
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://santa.limperiam.com}
       TZ: ${TZ:-Europe/Paris}
       RUST_LOG: ${RUST_LOG:-info}
 

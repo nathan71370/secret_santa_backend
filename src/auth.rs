@@ -1,26 +1,18 @@
-//! Client du service d'identité limperiam-auth, joint par le réseau Docker
-//! interne. Deux appels, deux preuves distinctes :
+//! Identity. Two halves, two proofs:
 //!
-//! - la session : le cookie `lim_session` de la personne, relayé tel quel ;
+//! - the session: OpenID Connect. This application is the relying party; the
+//!   session lives in its own database (`sessions.rs`), the provider is only
+//!   called to sign in and to renew tokens (`oidc.rs`);
 //! - l'annuaire (comptes et adresses) : un jeton de service propre à cette
-//!   application (`AUTH_DIRECTORY_TOKEN`). Le cookie n'y joue aucun rôle —
-//!   c'est donc à l'appelant de vérifier que la personne est admin.
+//!   application (`AUTH_DIRECTORY_TOKEN`), présenté à limperiam-auth par le
+//!   réseau Docker interne. La session n'y joue aucun rôle — c'est donc à
+//!   l'appelant de vérifier que la personne est admin.
 
-use crate::{APP_SLUG, config::DevUser};
+use crate::{config::DevUser, sessions::OidcSessions};
 use async_trait::async_trait;
-use reqwest::{
-    StatusCode,
-    header::{AUTHORIZATION, COOKIE},
-};
+use reqwest::{StatusCode, header::AUTHORIZATION};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
-
-pub const SESSION_COOKIE: &str = "lim_session";
+use std::{sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,8 +21,6 @@ pub struct SsoSession {
     pub email: String,
     pub pseudo: String,
     pub is_admin: bool,
-    #[serde(default)]
-    pub apps: Vec<String>,
     /// Photo de profil, relative à l'origine publique du SSO (`/avatars/3.jpg`).
     #[serde(default)]
     pub avatar_path: Option<String>,
@@ -61,7 +51,8 @@ pub enum AuthError {
 
 #[async_trait]
 pub trait AuthClient: Send + Sync {
-    /// `Ok(None)` : pas de session valide pour ce jeton.
+    /// `Ok(None)` : pas de session valide pour ce jeton. `Err` : the session
+    /// exists but could not be renewed right now (provider unreachable).
     async fn session(&self, token: &str) -> Result<Option<SsoSession>, AuthError>;
     /// Comptes actifs ayant accès à `app`, adresses comprises. Lu avec le
     /// jeton de service, quelle que soit la personne connectée : à n'appeler
@@ -69,39 +60,23 @@ pub trait AuthClient: Send + Sync {
     async fn list_users(&self, app: &str) -> Result<Vec<SsoUser>, AuthError>;
 }
 
-pub struct HttpAuthClient {
+/// The directory of limperiam-auth, read with the service token.
+pub struct DirectoryClient {
     http: reqwest::Client,
     base_url: String,
-    ttl: Duration,
     directory_token: Option<String>,
-    /// Clé : SHA-256 du jeton — le jeton en clair ne reste jamais en mémoire.
-    cache: Mutex<HashMap<String, (Instant, SsoSession)>>,
 }
 
-impl HttpAuthClient {
-    pub fn new(
-        base_url: impl Into<String>,
-        ttl: Duration,
-        directory_token: Option<String>,
-    ) -> Self {
+impl DirectoryClient {
+    pub fn new(base_url: impl Into<String>, directory_token: Option<String>) -> Self {
         Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(5))
                 .build()
                 .expect("client HTTP"),
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            ttl,
             directory_token,
-            cache: Mutex::new(HashMap::new()),
         }
-    }
-
-    fn cache_key(token: &str) -> String {
-        hex::encode(Sha256::digest(token.as_bytes()))
-    }
-
-    fn cookie(token: &str) -> String {
-        format!("{SESSION_COOKIE}={token}")
     }
 }
 
@@ -109,41 +84,8 @@ fn unavailable(e: impl std::fmt::Display) -> AuthError {
     AuthError::Unavailable(e.to_string())
 }
 
-#[async_trait]
-impl AuthClient for HttpAuthClient {
-    async fn session(&self, token: &str) -> Result<Option<SsoSession>, AuthError> {
-        let key = Self::cache_key(token);
-        if let Some((at, session)) = self.cache.lock().unwrap().get(&key)
-            && at.elapsed() < self.ttl
-        {
-            return Ok(Some(session.clone()));
-        }
-
-        let res = self
-            .http
-            .get(format!("{}/api/session", self.base_url))
-            .header(COOKIE, Self::cookie(token))
-            .send()
-            .await
-            .map_err(unavailable)?;
-
-        match res.status() {
-            StatusCode::UNAUTHORIZED => Ok(None),
-            status if status.is_success() => {
-                let session: SsoSession = res.json().await.map_err(unavailable)?;
-                let mut cache = self.cache.lock().unwrap();
-                if cache.len() > 1000 {
-                    let ttl = self.ttl;
-                    cache.retain(|_, (at, _)| at.elapsed() < ttl);
-                }
-                cache.insert(key, (Instant::now(), session.clone()));
-                Ok(Some(session))
-            }
-            status => Err(unavailable(format!("statut {status}"))),
-        }
-    }
-
-    async fn list_users(&self, app: &str) -> Result<Vec<SsoUser>, AuthError> {
+impl DirectoryClient {
+    pub async fn list_users(&self, app: &str) -> Result<Vec<SsoUser>, AuthError> {
         // Sans jeton, pas d'appel du tout : le SSO ne répond plus à un cookie
         // relayé sur cette route.
         let token = self
@@ -172,6 +114,32 @@ impl AuthClient for HttpAuthClient {
     }
 }
 
+/// Production client: OpenID Connect sessions + the directory.
+pub struct OidcAuthClient {
+    sessions: Arc<OidcSessions>,
+    directory: DirectoryClient,
+}
+
+impl OidcAuthClient {
+    pub fn new(sessions: Arc<OidcSessions>, directory: DirectoryClient) -> Self {
+        Self {
+            sessions,
+            directory,
+        }
+    }
+}
+
+#[async_trait]
+impl AuthClient for OidcAuthClient {
+    async fn session(&self, token: &str) -> Result<Option<SsoSession>, AuthError> {
+        self.sessions.resolve(token).await
+    }
+
+    async fn list_users(&self, app: &str) -> Result<Vec<SsoUser>, AuthError> {
+        self.directory.list_users(app).await
+    }
+}
+
 /// Développement local uniquement (`AUTH_DEV_USER`, refusé hors
 /// `APP_ENV=development` par la configuration).
 pub struct DevAuthClient {
@@ -192,7 +160,6 @@ impl AuthClient for DevAuthClient {
             email: self.user.email.clone(),
             pseudo: self.user.pseudo.clone(),
             is_admin: self.user.is_admin,
-            apps: vec![APP_SLUG.to_string()],
             avatar_path: None,
         }))
     }

@@ -118,8 +118,9 @@ async fn creation_impossible_si_le_sso_est_injoignable() {
             json!({ "budgetEur": 30, "deadline": in_days(&app, 5) }),
         )
         .await;
-    // La session elle-même n'est plus vérifiable : échec fermé.
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // La session elle-même n'est plus vérifiable : échec fermé (503, the
+    // session is neither ended nor let through).
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -199,7 +200,7 @@ async fn ecriture_sans_origin_refusee() {
     let req = Request::builder()
         .method(Method::PUT)
         .uri("/api/editions/current/registration")
-        .header(header::COOKIE, format!("lim_session={admin}"))
+        .header(header::COOKIE, format!("{}={admin}", common::COOKIE))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ORIGIN, "https://tierlistrr.limperiam.com")
         .body(Body::from(json!({ "participating": true }).to_string()))

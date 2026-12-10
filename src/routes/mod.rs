@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod auth;
 pub mod editions;
 pub mod extract;
 pub mod gifts;
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api", api)
+        .nest("/auth", auth::router())
         // Photos (5 Mo) + marge pour l'enveloppe multipart.
         .layer(DefaultBodyLimit::max(6 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())

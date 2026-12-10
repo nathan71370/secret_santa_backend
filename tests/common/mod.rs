@@ -10,13 +10,14 @@ use axum::{
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use secret_santa::{
-    APP_SLUG,
-    auth::{AuthClient, AuthError, SsoSession, SsoUser},
-    clock::ManualClock,
-    config::Config,
+    auth::{AuthClient, AuthError, DirectoryClient, OidcAuthClient, SsoSession, SsoUser},
+    clock::{Clock, ManualClock},
+    config::{Config, OidcConfig},
     db,
     mail::{Mail, MailError, Mailer},
+    oidc::Oidc,
     routes,
+    sessions::OidcSessions,
     state::AppState,
 };
 use serde_json::Value;
@@ -32,6 +33,10 @@ use tokio_util::task::TaskTracker;
 use tower::ServiceExt;
 
 pub const ORIGIN: &str = "https://santa.test";
+/// Session cookie of an https origin.
+pub const COOKIE: &str = "__Host-santa_session";
+pub const OIDC_CLIENT_ID: &str = "santa";
+pub const OIDC_CLIENT_SECRET: &str = "s3cret-de-test";
 
 #[derive(Default)]
 pub struct FakeAuth {
@@ -115,6 +120,29 @@ impl TestApp {
         Self::with_pool(
             tempfile::tempdir().unwrap(),
             db::connect_in_memory().await.unwrap(),
+            |_| {},
+        )
+    }
+
+    /// The real sign-in: OpenID Connect against `issuer` (a mock provider),
+    /// sessions in the database. `tweak` adjusts the configuration.
+    pub async fn with_oidc(issuer: &str, tweak: impl FnOnce(&mut Config)) -> Self {
+        let issuer = issuer.to_string();
+        Self::with_pool(
+            tempfile::tempdir().unwrap(),
+            db::connect_in_memory().await.unwrap(),
+            move |config| {
+                config.oidc = Some(OidcConfig {
+                    issuer,
+                    client_id: OIDC_CLIENT_ID.into(),
+                    client_secret: OIDC_CLIENT_SECRET.into(),
+                    scopes: ["openid", "profile", "email", "groups"]
+                        .map(String::from)
+                        .to_vec(),
+                    admin_group: "admin".into(),
+                });
+                tweak(config);
+            },
         )
     }
 
@@ -124,34 +152,58 @@ impl TestApp {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("santa.db");
         let pool = db::connect(path.to_str().unwrap()).await.unwrap();
-        Self::with_pool(tmp, pool)
+        Self::with_pool(tmp, pool, |_| {})
     }
 
-    fn with_pool(tmp: tempfile::TempDir, pool: sqlx::SqlitePool) -> Self {
-        let config = Config {
+    fn with_pool(
+        tmp: tempfile::TempDir,
+        pool: sqlx::SqlitePool,
+        tweak: impl FnOnce(&mut Config),
+    ) -> Self {
+        let mut config = Config {
             bind_addr: "127.0.0.1:0".into(),
             database_path: ":memory:".into(),
             uploads_dir: tmp.path().join("uploads"),
             auth_url: "http://sso.test".into(),
-            auth_login_url: "https://auth.test/login".into(),
             auth_public_url: "https://auth.test".into(),
             auth_directory_token: None,
-            public_origin: ORIGIN.into(),
+            app_url: ORIGIN.into(),
+            oidc: None,
             admin_email: "admin@x.fr".into(),
             smtp: None,
             dev_mode: false,
             dev_user: None,
             mail_delay: Duration::ZERO,
         };
+        tweak(&mut config);
         let auth = Arc::new(FakeAuth::default());
         let mailer = Arc::new(RecordingMailer::default());
         let clock = Arc::new(ManualClock::new(
             Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0).unwrap(),
         ));
+        // Without OIDC settings the sessions are the fake's, as in every API
+        // test; with them, the production client is wired exactly as in main.
+        let sessions = config.oidc.clone().map(|oidc| {
+            let clock: Arc<dyn Clock> = clock.clone();
+            Arc::new(OidcSessions::new(
+                pool.clone(),
+                clock.clone(),
+                Arc::new(Oidc::new(oidc, &config.app_url, clock)),
+                config.auth_public_url.clone(),
+            ))
+        });
+        let state_auth: Arc<dyn AuthClient> = match &sessions {
+            Some(sessions) => Arc::new(OidcAuthClient::new(
+                sessions.clone(),
+                DirectoryClient::new(config.auth_url.clone(), None),
+            )),
+            None => auth.clone(),
+        };
         let state = AppState {
             pool,
             config: Arc::new(config),
-            auth: auth.clone(),
+            auth: state_auth,
+            sessions,
             mailer: mailer.clone(),
             clock: clock.clone(),
             tasks: TaskTracker::new(),
@@ -184,17 +236,13 @@ impl TestApp {
         }
     }
 
-    /// Ouvre une session SSO avec accès à l'app et renvoie le jeton du cookie.
+    /// Ouvre une session et renvoie le jeton du cookie.
     pub fn login(&self, sso_id: i64, pseudo: &str, admin: bool) -> String {
         self.add_sso_user(sso_id, pseudo);
-        self.session(sso_id, pseudo, admin, vec![APP_SLUG.into()])
+        self.session(sso_id, pseudo, admin)
     }
 
-    pub fn login_without_app(&self, sso_id: i64, pseudo: &str) -> String {
-        self.session(sso_id, pseudo, false, vec!["dashboard".into()])
-    }
-
-    fn session(&self, sso_id: i64, pseudo: &str, admin: bool, apps: Vec<String>) -> String {
+    fn session(&self, sso_id: i64, pseudo: &str, admin: bool) -> String {
         let token = format!("tok-{sso_id}");
         self.auth.sessions.lock().unwrap().insert(
             token.clone(),
@@ -203,7 +251,6 @@ impl TestApp {
                 email: Self::email_of(pseudo),
                 pseudo: pseudo.into(),
                 is_admin: admin,
-                apps,
                 avatar_path: None,
             },
         );
@@ -217,7 +264,7 @@ impl TestApp {
     ) -> axum::http::request::Builder {
         let mut req = Request::builder().method(method.clone()).uri(path);
         if let Some(t) = token {
-            req = req.header(header::COOKIE, format!("theme=dark; lim_session={t}"));
+            req = req.header(header::COOKIE, format!("theme=dark; {COOKIE}={t}"));
         }
         if method != Method::GET {
             req = req.header(header::ORIGIN, ORIGIN);

@@ -17,7 +17,8 @@ async fn la_migration_cree_toutes_les_tables() {
             "editions",
             "gifts",
             "players",
-            "registrations"
+            "registrations",
+            "sessions"
         ]
     );
 }

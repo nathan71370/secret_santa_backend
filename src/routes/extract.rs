@@ -1,4 +1,4 @@
-use crate::{APP_SLUG, auth::SESSION_COOKIE, error::ApiError, repo::players, state::AppState};
+use crate::{auth::AuthError, error::ApiError, repo::players, state::AppState};
 use axum::{
     extract::FromRequestParts,
     http::{HeaderMap, Method, header, request::Parts},
@@ -27,9 +27,8 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Le cookie SSO part vers tous les sous-domaines de limperiam.com : seule
-/// l'origine du front Santa peut déclencher une écriture.
-fn check_origin(headers: &HeaderMap, expected: &str) -> Result<(), ApiError> {
+/// Seule l'origine du front Santa peut déclencher une écriture.
+pub fn check_origin(headers: &HeaderMap, expected: &str) -> Result<(), ApiError> {
     match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         Some(origin) if origin.trim_end_matches('/') == expected => Ok(()),
         _ => Err(ApiError::Forbidden),
@@ -44,10 +43,10 @@ impl FromRequestParts<AppState> for CurrentUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let unauthorized = || ApiError::Unauthorized {
-            login_url: state.config.auth_login_url.clone(),
+            login_url: state.config.login_url(),
         };
 
-        let token = match cookie_value(&parts.headers, SESSION_COOKIE) {
+        let token = match cookie_value(&parts.headers, state.config.session_cookie()) {
             Some(t) => t,
             None if state.config.dev_user.is_some() => "dev".to_string(),
             None => return Err(unauthorized()),
@@ -56,18 +55,20 @@ impl FromRequestParts<AppState> for CurrentUser {
         let session = match state.auth.session(&token).await {
             Ok(Some(s)) => s,
             Ok(None) => return Err(unauthorized()),
+            // The session exists but the provider could not be reached to
+            // renew it: neither signed out nor let through.
+            Err(AuthError::Unavailable(detail)) => {
+                tracing::warn!(%detail, "identity provider unreachable: session not renewed");
+                return Err(ApiError::IdentityUnavailable);
+            }
             Err(e) => {
-                tracing::warn!(error = %e, "session SSO illisible : accès refusé");
+                tracing::warn!(error = %e, "session illisible : accès refusé");
                 return Err(unauthorized());
             }
         };
 
-        if !session.apps.iter().any(|a| a == APP_SLUG) {
-            return Err(ApiError::Forbidden);
-        }
-
         if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            check_origin(&parts.headers, &state.config.public_origin)?;
+            check_origin(&parts.headers, &state.config.app_url)?;
         }
 
         let mut conn = state.pool.acquire().await?;

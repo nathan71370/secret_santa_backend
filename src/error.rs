@@ -29,6 +29,9 @@ pub enum ApiError {
         "L'annuaire du service d'identité est illisible : le jeton d'annuaire (AUTH_DIRECTORY_TOKEN) manque ou est refusé. À corriger dans la configuration du serveur."
     )]
     DirectoryNotConfigured,
+    /// A session could not be renewed because the provider did not answer.
+    #[error("Le service d'identité ne répond pas, réessaie dans un instant.")]
+    IdentityUnavailable,
     #[error("Erreur interne.")]
     Internal(String),
 }
@@ -98,6 +101,9 @@ impl IntoResponse for ApiError {
             ApiError::Upstream => (StatusCode::BAD_GATEWAY, "UPSTREAM"),
             ApiError::DirectoryNotConfigured => {
                 (StatusCode::SERVICE_UNAVAILABLE, "DIRECTORY_NOT_CONFIGURED")
+            }
+            ApiError::IdentityUnavailable => {
+                (StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE")
             }
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL"),
         };

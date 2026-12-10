@@ -55,7 +55,7 @@ async fn ajouter_un_cadeau_avec_photo_et_le_voir_sur_le_profil() {
     assert_eq!(profile["gifts"][0]["year"], 2025);
 
     let req = Request::get(&url)
-        .header(header::COOKIE, format!("lim_session={bob}"))
+        .header(header::COOKIE, format!("{}={bob}", common::COOKIE))
         .body(Body::empty())
         .unwrap();
     let res = app.response(req).await;

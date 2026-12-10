@@ -35,7 +35,7 @@ pub async fn announce(state: AppState, edition_id: i64) {
                 edition.year,
                 edition.budget_eur,
                 edition.deadline,
-                &state.config.public_origin,
+                &state.config.app_url,
             );
             send_logged(&state, &mail, "ouverture").await;
             tokio::time::sleep(state.config.mail_delay).await;
@@ -92,7 +92,7 @@ pub async fn send_result(
         target.player_id,
         edition.year,
         edition.budget_eur,
-        &state.config.public_origin,
+        &state.config.app_url,
     );
     if !assignments::claim_for_sending(&state.pool, edition.id, giver_id).await? {
         return Ok(());
@@ -126,7 +126,7 @@ pub async fn notify_failure(state: AppState, edition_id: i64) {
         &state.config.admin_email,
         edition.year,
         &reason,
-        &state.config.public_origin,
+        &state.config.app_url,
     );
     send_logged(&state, &mail, "échec du tirage").await;
 }
@@ -142,7 +142,7 @@ pub async fn remind(state: AppState, edition_id: i64) {
                 &p.pseudo,
                 edition.year,
                 edition.deadline,
-                &state.config.public_origin,
+                &state.config.app_url,
             );
             send_logged(&state, &mail, "relance").await;
             tokio::time::sleep(state.config.mail_delay).await;

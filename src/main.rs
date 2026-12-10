@@ -1,11 +1,13 @@
 use secret_santa::{
-    auth::{AuthClient, DevAuthClient, HttpAuthClient},
-    clock::SystemClock,
+    auth::{AuthClient, DevAuthClient, DirectoryClient, OidcAuthClient},
+    clock::{Clock, SystemClock},
     config::Config,
     db,
     mail::{LogMailer, Mailer, SmtpMailer},
+    oidc::Oidc,
     routes,
     services::{draw_service, scheduler},
+    sessions::OidcSessions,
     state::AppState,
 };
 use std::{process::ExitCode, sync::Arc, time::Duration};
@@ -40,24 +42,52 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let auth: Arc<dyn AuthClient> = match &config.dev_user {
-        Some(user) => {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let (auth, sessions): (Arc<dyn AuthClient>, Option<Arc<OidcSessions>>) = match (
+        &config.dev_user,
+        &config.oidc,
+    ) {
+        (Some(user), _) => {
             tracing::warn!(
                 "AUTH_DEV_USER actif : le SSO est court-circuité (développement uniquement)"
             );
-            Arc::new(DevAuthClient::new(user.clone()))
+            (Arc::new(DevAuthClient::new(user.clone())), None)
         }
-        None => {
+        (None, Some(oidc)) => {
             if config.auth_directory_token.is_none() {
                 tracing::warn!(
                     "AUTH_DIRECTORY_TOKEN absent : l'annuaire du SSO ne sera pas relu (liste des comptes, création d'édition)"
                 );
             }
-            Arc::new(HttpAuthClient::new(
-                config.auth_url.clone(),
-                Duration::from_secs(60),
-                config.auth_directory_token.clone(),
-            ))
+            let oidc = Arc::new(Oidc::new(oidc.clone(), &config.app_url, clock.clone()));
+            // Warm-up only: a provider that is down now must not keep the
+            // application from starting. Discovery is retried on first use.
+            let warm_up = oidc.clone();
+            tokio::spawn(async move {
+                match warm_up.discover().await {
+                    Ok(()) => tracing::info!("OpenID Connect provider discovered"),
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        "OpenID Connect discovery failed at startup: it will be retried on first use"
+                    ),
+                }
+            });
+            let sessions = Arc::new(OidcSessions::new(
+                pool.clone(),
+                clock.clone(),
+                oidc,
+                config.auth_public_url.clone(),
+            ));
+            let directory =
+                DirectoryClient::new(config.auth_url.clone(), config.auth_directory_token.clone());
+            (
+                Arc::new(OidcAuthClient::new(sessions.clone(), directory)),
+                Some(sessions),
+            )
+        }
+        (None, None) => {
+            tracing::error!("configuration invalide : client OpenID Connect absent");
+            return ExitCode::FAILURE;
         }
     };
 
@@ -80,8 +110,9 @@ async fn main() -> ExitCode {
         pool,
         config: Arc::new(config),
         auth,
+        sessions,
         mailer,
-        clock: Arc::new(SystemClock),
+        clock,
         tasks: TaskTracker::new(),
     };
 

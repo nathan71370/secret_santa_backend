@@ -19,6 +19,10 @@ pub fn reminder_before() -> chrono::Duration {
 }
 
 pub async fn tick(state: &AppState) -> ApiResult<()> {
+    // Expired sign-in sessions nobody came back for.
+    if let Some(sessions) = &state.sessions {
+        sessions.sweep().await?;
+    }
     let now = state.now();
     for e in editions::open_editions(&state.pool).await? {
         if e.deadline <= now {

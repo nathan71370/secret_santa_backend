@@ -13,7 +13,20 @@ async fn sans_cookie_401_avec_url_de_connexion() {
     let (status, body) = app.call(Method::GET, "/api/me", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"], "NOT_AUTHENTICATED");
-    assert_eq!(body["loginUrl"], "https://auth.test/login");
+    assert_eq!(body["loginUrl"], "https://santa.test/auth/login");
+}
+
+/// The cookie of the previous sign-in system opens nothing any more.
+#[tokio::test]
+async fn l_ancien_cookie_du_sso_n_ouvre_plus_rien() {
+    let app = TestApp::new().await;
+    let token = app.login(1, "Alice", false);
+    let req = Request::get("/api/me")
+        .header("cookie", format!("lim_session={token}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = app.send(req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -24,21 +37,13 @@ async fn jeton_inconnu_401() {
 }
 
 #[tokio::test]
-async fn sso_en_panne_echec_ferme() {
+async fn fournisseur_en_panne_503_sans_laisser_passer() {
     let app = TestApp::new().await;
     let token = app.login(1, "Alice", false);
     app.auth.down.store(true, Ordering::SeqCst);
-    let (status, _) = app.get("/api/me", &token).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn sans_acces_a_l_app_403() {
-    let app = TestApp::new().await;
-    let token = app.login_without_app(1, "Alice");
     let (status, body) = app.get("/api/me", &token).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"], "FORBIDDEN");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "IDENTITY_UNAVAILABLE");
 }
 
 #[tokio::test]
@@ -110,7 +115,6 @@ async fn une_adresse_liee_a_un_autre_compte_sso_est_refusee() {
             email: "alice@x.fr".into(),
             pseudo: "Intrus".into(),
             is_admin: false,
-            apps: vec!["santa".into()],
             avatar_path: None,
         },
     );
