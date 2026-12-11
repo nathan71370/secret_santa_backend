@@ -326,10 +326,12 @@ async fn session_count(app: &TestApp) -> i64 {
 }
 
 async fn stored(app: &TestApp, column: &str) -> Option<String> {
-    sqlx::query_scalar(&format!("SELECT {column} FROM sessions"))
-        .fetch_one(&app.state.pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {column} FROM sessions"
+    )))
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap()
 }
 
 /// The sign-in was refused: an error page, no session, no session cookie.

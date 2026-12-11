@@ -44,7 +44,7 @@ async fn doublon(app: &TestApp) -> (i64, i64, String) {
     (old, new, admin)
 }
 
-async fn count(app: &TestApp, sql: &str, id: i64) -> i64 {
+async fn count(app: &TestApp, sql: &'static str, id: i64) -> i64 {
     sqlx::query_scalar(sql)
         .bind(id)
         .fetch_one(&app.state.pool)

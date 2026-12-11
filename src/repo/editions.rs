@@ -31,17 +31,21 @@ pub struct Edition {
 const COLS: &str = "id, year, budget_eur, deadline, status, failure_reason, drawn_at, reminder_sent_at, announced_at, imported, created_at";
 
 pub async fn by_year(pool: &SqlitePool, year: i64) -> Result<Option<Edition>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM editions WHERE year = ?"))
-        .bind(year)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM editions WHERE year = ?"
+    )))
+    .bind(year)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Option<Edition>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM editions WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM editions WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn create_open(
@@ -51,9 +55,9 @@ pub async fn create_open(
     deadline: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<Edition, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO editions (year, budget_eur, deadline, status, created_at) VALUES (?, ?, ?, 'open', ?) RETURNING {COLS}"
-    ))
+    )))
     .bind(year)
     .bind(budget_eur)
     .bind(deadline)
@@ -120,9 +124,9 @@ pub async fn mark_reminder_sent(
 }
 
 pub async fn open_editions(pool: &SqlitePool) -> Result<Vec<Edition>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM editions WHERE status = 'open'"
-    ))
+    )))
     .fetch_all(pool)
     .await
 }
@@ -214,10 +218,10 @@ pub async fn participants(
     edition_id: i64,
     auth_public_url: &str,
 ) -> Result<Vec<PlayerRef>, sqlx::Error> {
-    let refs = sqlx::query_as(&format!(
+    let refs = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {REF_COLS} FROM registrations r JOIN players p ON p.id = r.player_id
          WHERE r.edition_id = ? AND r.participating = 1 ORDER BY lower(p.pseudo)",
-    ))
+    )))
     .bind(edition_id)
     .fetch_all(pool)
     .await?;
@@ -241,13 +245,13 @@ pub async fn non_respondents_with_access(
     pool: &SqlitePool,
     edition_id: i64,
 ) -> Result<Vec<Player>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM players p
          WHERE has_access = 1
            AND NOT EXISTS (SELECT 1 FROM registrations r WHERE r.edition_id = ? AND r.player_id = p.id)
          ORDER BY lower(pseudo)",
         players::COLS
-    ))
+    )))
     .bind(edition_id)
     .fetch_all(pool)
     .await

@@ -14,9 +14,9 @@ pub struct Gift {
 const COLS: &str = "id, player_id, year, description, photo_path, created_at";
 
 pub async fn list_for(pool: &SqlitePool, player_id: i64) -> Result<Vec<Gift>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM gifts WHERE player_id = ? ORDER BY year DESC, id DESC"
-    ))
+    )))
     .bind(player_id)
     .fetch_all(pool)
     .await
@@ -27,9 +27,9 @@ pub async fn find_owned(
     id: i64,
     player_id: i64,
 ) -> Result<Option<Gift>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM gifts WHERE id = ? AND player_id = ?"
-    ))
+    )))
     .bind(id)
     .bind(player_id)
     .fetch_optional(pool)
@@ -44,9 +44,9 @@ pub async fn insert(
     photo: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Gift, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO gifts (player_id, year, description, photo_path, created_at) VALUES (?, ?, ?, ?, ?) RETURNING {COLS}"
-    ))
+    )))
     .bind(player_id)
     .bind(year)
     .bind(description)
@@ -63,9 +63,9 @@ pub async fn update(
     description: &str,
     photo: Option<&str>,
 ) -> Result<Gift, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE gifts SET year = ?, description = ?, photo_path = ? WHERE id = ? RETURNING {COLS}"
-    ))
+    )))
     .bind(year)
     .bind(description)
     .bind(photo)

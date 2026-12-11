@@ -14,7 +14,7 @@ use crate::{
     oidc::{Identity, Oidc, RefreshError, TokenSet},
 };
 use chrono::{DateTime, Duration, Utc};
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::{
@@ -144,11 +144,13 @@ impl OidcSessions {
     }
 
     async fn load(&self, id_hash: &str) -> Result<Option<Row>, AuthError> {
-        sqlx::query_as(&format!("SELECT {ROW} FROM sessions WHERE id_hash = ?"))
-            .bind(id_hash)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(unavailable)
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {ROW} FROM sessions WHERE id_hash = ?"
+        )))
+        .bind(id_hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)
     }
 
     async fn delete(&self, id_hash: &str) -> Result<(), AuthError> {

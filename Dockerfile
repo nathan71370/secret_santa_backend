@@ -1,4 +1,4 @@
-FROM rust:1.96-slim-bookworm AS build
+FROM rust:1.100-slim-bookworm AS build
 WORKDIR /app
 # Couche de dépendances : recompilée seulement quand Cargo.toml / Cargo.lock changent.
 COPY Cargo.toml Cargo.lock ./

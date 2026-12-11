@@ -66,10 +66,10 @@ pub async fn target_of(
     giver: i64,
     auth_public_url: &str,
 ) -> Result<Option<PlayerRef>, sqlx::Error> {
-    let target: Option<PlayerRef> = sqlx::query_as(&format!(
+    let target: Option<PlayerRef> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {REF_COLS} FROM assignments a JOIN players p ON p.id = a.receiver_id
          WHERE a.edition_id = ? AND a.giver_id = ?",
-    ))
+    )))
     .bind(edition_id)
     .bind(giver)
     .fetch_optional(pool)

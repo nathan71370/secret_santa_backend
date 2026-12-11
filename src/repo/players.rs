@@ -141,16 +141,18 @@ pub async fn sync_access(
 }
 
 pub async fn find(pool: &SqlitePool, id: i64) -> Result<Option<Player>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLS} FROM players WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM players WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn with_access(pool: &SqlitePool) -> Result<Vec<Player>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM players WHERE has_access = 1 ORDER BY lower(pseudo)"
-    ))
+    )))
     .fetch_all(pool)
     .await
 }
@@ -181,13 +183,13 @@ pub async fn list_visible(
     pool: &SqlitePool,
     auth_public_url: &str,
 ) -> Result<Vec<PlayerRef>, sqlx::Error> {
-    let refs = sqlx::query_as(&format!(
+    let refs = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {REF_COLS} FROM players p
          WHERE EXISTS (SELECT 1 FROM registrations r WHERE r.player_id = p.id AND r.participating = 1)
             OR EXISTS (SELECT 1 FROM assignments a WHERE a.giver_id = p.id OR a.receiver_id = p.id)
             OR EXISTS (SELECT 1 FROM gifts g WHERE g.player_id = p.id)
          ORDER BY lower(p.pseudo)",
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     Ok(resolve_avatars(refs, auth_public_url))
