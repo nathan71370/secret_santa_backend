@@ -177,8 +177,62 @@ pub async fn upsert_imported(
     .await
 }
 
-/// Joueurs à montrer dans « Participants » : inscrits à une édition, présents
-/// dans un tirage, ou ayant un cadeau dans leur historique.
+/// A line of the "Participants" page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub player_id: i64,
+    pub pseudo: String,
+    pub avatar_url: Option<String>,
+    /// They confirmed that the gift they give this edition is bought.
+    pub gift_bought: bool,
+}
+
+/// The "Participants" page: who plays the latest edition (registered, or part
+/// of its draw), not everyone who ever played. Before the first edition
+/// exists, falls back to the players with a history.
+pub async fn list_participants(
+    pool: &SqlitePool,
+    auth_public_url: &str,
+) -> Result<Vec<Participant>, sqlx::Error> {
+    let latest: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM editions ORDER BY year DESC LIMIT 1")
+            .fetch_optional(pool)
+            .await?;
+    let Some(edition_id) = latest else {
+        return Ok(list_visible(pool, auth_public_url)
+            .await?
+            .into_iter()
+            .map(|p| Participant {
+                player_id: p.player_id,
+                pseudo: p.pseudo,
+                avatar_url: p.avatar_url,
+                gift_bought: false,
+            })
+            .collect());
+    };
+    let mut rows: Vec<Participant> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {REF_COLS},
+                EXISTS (SELECT 1 FROM assignments a
+                        WHERE a.edition_id = ?1 AND a.giver_id = p.id AND a.gift_bought_at IS NOT NULL) AS gift_bought
+         FROM players p
+         WHERE EXISTS (SELECT 1 FROM registrations r
+                       WHERE r.edition_id = ?1 AND r.player_id = p.id AND r.participating = 1)
+            OR EXISTS (SELECT 1 FROM assignments a
+                       WHERE a.edition_id = ?1 AND p.id IN (a.giver_id, a.receiver_id))
+         ORDER BY lower(p.pseudo)",
+    )))
+    .bind(edition_id)
+    .fetch_all(pool)
+    .await?;
+    for r in &mut rows {
+        r.avatar_url = avatar_url(auth_public_url, r.avatar_url.as_deref());
+    }
+    Ok(rows)
+}
+
+/// Everyone with a history: registered to an edition, part of a draw, or
+/// holding a gift.
 pub async fn list_visible(
     pool: &SqlitePool,
     auth_public_url: &str,

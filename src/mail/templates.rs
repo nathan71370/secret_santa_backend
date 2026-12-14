@@ -77,6 +77,30 @@ pub fn reminder(to: &str, pseudo: &str, year: i64, deadline: DateTime<Utc>, orig
     )
 }
 
+pub fn gift_reminder(
+    to: &str,
+    pseudo: &str,
+    year: i64,
+    reveal_at: DateTime<Utc>,
+    origin: &str,
+) -> Mail {
+    build(
+        to,
+        format!("🎁 Secret Santa {year} : plus que 15 jours avant la révélation"),
+        &[
+            format!("Bonjour {pseudo},"),
+            format!(
+                "Il ne reste plus que 15 jours avant la révélation du Secret Santa {year}, le {}.",
+                paris(reveal_at)
+            ),
+            "Ton cadeau est déjà acheté ? Confirme-le sur l'application. Sinon, c'est le moment de t'en occuper !".into(),
+            "Joyeuses fêtes ! 🎅".into(),
+        ],
+        "Je confirme mon cadeau",
+        format!("{origin}/"),
+    )
+}
+
 pub fn result(
     to: &str,
     giver_pseudo: &str,

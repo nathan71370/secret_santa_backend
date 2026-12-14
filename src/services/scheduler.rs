@@ -18,6 +18,17 @@ pub fn reminder_before() -> chrono::Duration {
     chrono::Duration::hours(48)
 }
 
+/// The "is your gift bought?" mail goes out this long before the reveal.
+pub fn gift_reminder_before() -> chrono::Duration {
+    chrono::Duration::days(15)
+}
+
+/// Past this delay the mail no longer goes out: "15 days left" would be false
+/// (reveal date set late, or a draw made less than 15 days before it).
+pub fn gift_reminder_grace() -> chrono::Duration {
+    chrono::Duration::hours(24)
+}
+
 pub async fn tick(state: &AppState) -> ApiResult<()> {
     // Expired sign-in sessions nobody came back for.
     if let Some(sessions) = &state.sessions {
@@ -43,6 +54,18 @@ pub async fn tick(state: &AppState) -> ApiResult<()> {
             && editions::mark_reminder_sent(&state.pool, e.id, now).await?
         {
             state.spawn(mailing::remind(state.clone(), e.id));
+        }
+    }
+    for e in editions::awaiting_gift_reminder(&state.pool).await? {
+        let Some(reveal_at) = e.reveal_at else {
+            continue;
+        };
+        let remind_at = reveal_at - gift_reminder_before();
+        if now >= remind_at
+            && now < remind_at + gift_reminder_grace()
+            && editions::mark_gift_reminder_sent(&state.pool, e.id, now).await?
+        {
+            state.spawn(mailing::remind_gifts(state.clone(), e.id));
         }
     }
     Ok(())

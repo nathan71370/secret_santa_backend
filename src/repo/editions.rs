@@ -26,9 +26,12 @@ pub struct Edition {
     pub announced_at: Option<DateTime<Utc>>,
     pub imported: bool,
     pub created_at: DateTime<Utc>,
+    /// When the gifts are handed over. `None`: not set.
+    pub reveal_at: Option<DateTime<Utc>>,
+    pub gift_reminder_sent_at: Option<DateTime<Utc>>,
 }
 
-const COLS: &str = "id, year, budget_eur, deadline, status, failure_reason, drawn_at, reminder_sent_at, announced_at, imported, created_at";
+const COLS: &str = "id, year, budget_eur, deadline, status, failure_reason, drawn_at, reminder_sent_at, announced_at, imported, created_at, reveal_at, gift_reminder_sent_at";
 
 pub async fn by_year(pool: &SqlitePool, year: i64) -> Result<Option<Edition>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -53,14 +56,16 @@ pub async fn create_open(
     year: i64,
     budget_eur: i64,
     deadline: DateTime<Utc>,
+    reveal_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Result<Edition, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO editions (year, budget_eur, deadline, status, created_at) VALUES (?, ?, ?, 'open', ?) RETURNING {COLS}"
+        "INSERT INTO editions (year, budget_eur, deadline, reveal_at, status, created_at) VALUES (?, ?, ?, ?, 'open', ?) RETURNING {COLS}"
     )))
     .bind(year)
     .bind(budget_eur)
     .bind(deadline)
+    .bind(reveal_at)
     .bind(now)
     .fetch_one(pool)
     .await
@@ -92,6 +97,47 @@ pub async fn update_deadline(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// A new reveal date gets its own "15 days left" mail.
+pub async fn update_reveal_at(
+    pool: &SqlitePool,
+    id: i64,
+    reveal_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE editions SET reveal_at = ?, gift_reminder_sent_at = NULL WHERE id = ?")
+        .bind(reveal_at)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Drawn editions whose "15 days left" mail has not gone out.
+pub async fn awaiting_gift_reminder(pool: &SqlitePool) -> Result<Vec<Edition>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM editions
+         WHERE status = 'drawn' AND imported = 0
+           AND reveal_at IS NOT NULL AND gift_reminder_sent_at IS NULL"
+    )))
+    .fetch_all(pool)
+    .await
+}
+
+/// `true` if this call set the mark (the mail is to be sent).
+pub async fn mark_gift_reminder_sent(
+    pool: &SqlitePool,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE editions SET gift_reminder_sent_at = ? WHERE id = ? AND gift_reminder_sent_at IS NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 pub async fn mark_announced(

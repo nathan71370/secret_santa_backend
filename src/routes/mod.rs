@@ -42,6 +42,10 @@ pub fn router(state: AppState) -> Router {
             "/editions/current/registration",
             put(editions::put_registration),
         )
+        .route(
+            "/editions/current/gift-bought",
+            put(editions::put_gift_bought),
+        )
         .route("/admin/import", post(import::import))
         .route("/admin/sso-users", get(admin::sso_users))
         .route("/admin/players", get(admin::all_players))

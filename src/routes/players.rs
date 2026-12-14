@@ -8,7 +8,7 @@ use crate::{
     error::{ApiError, ApiResult},
     repo::{
         gifts,
-        players::{self, PlayerRef},
+        players::{self, Participant},
     },
     state::AppState,
 };
@@ -27,7 +27,7 @@ pub struct ProfileView {
 pub async fn list(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> ApiResult<Json<Vec<PlayerRef>>> {
+) -> ApiResult<Json<Vec<Participant>>> {
     // Un admin qui ouvre la page relit l'annuaire du SSO : pseudos et photos
     // de tous les joueurs à jour d'un coup, pas seulement de ceux qui se sont
     // connectés depuis. Au mieux : une panne du SSO laisse la liste en base.
@@ -38,7 +38,7 @@ pub async fn list(
         }
     }
     Ok(Json(
-        players::list_visible(&state.pool, &state.config.auth_public_url).await?,
+        players::list_participants(&state.pool, &state.config.auth_public_url).await?,
     ))
 }
 

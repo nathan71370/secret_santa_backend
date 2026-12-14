@@ -125,7 +125,7 @@ connexion à qui l'application n'est pas ouverte.
 4. Dans l'admin du site : importer le `players.txt` de l'an dernier. Si
    quelqu'un a changé d'adresse depuis, l'import crée une seconde fiche :
    « Fusionner des doublons » rattache l'ancienne fiche à la nouvelle.
-5. Créer l'édition de l'année (budget + deadline) : l'annonce part à tous.
+5. Créer l'édition de l'année (budget, deadline, date de révélation) : l'annonce part à tous.
 
 ## Fonctionnement
 
@@ -139,6 +139,14 @@ connexion à qui l'application n'est pas ouverte.
   fiche est reliée à un compte SSO (elle se recréerait à la connexion
   suivante), ou si les deux fiches figurent dans une même édition.
 - **Relance** : 48 h avant la deadline, une fois, aux comptes sans réponse.
+- **Révélation** : chaque édition porte une date de révélation (`revealAt`,
+  choisie à la création, modifiable même après le tirage).
+- **Cadeau acheté** (`PUT /api/editions/current/gift-bought`, `{ "bought": … }`) :
+  chaque donneur confirme son achat ; la page des participants le montre.
+  15 jours avant la révélation, un mail part une fois aux donneurs qui n'ont
+  pas confirmé. Rien ne part si la date est fixée à moins de 15 jours.
+- **Participants** (`GET /api/players`) : ceux de la dernière édition
+  seulement, pas tous ceux qui ont joué un jour.
 - **Échec** (moins de 3 inscrits, contrainte de l'an dernier insoluble) :
   l'édition passe en `failed`, l'admin reçoit un mail ; repousser la deadline
   la rouvre.

@@ -88,7 +88,7 @@ pub async fn cancel_draw(
 ) -> ApiResult<bool> {
     let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let reopened = sqlx::query(
-        "UPDATE editions SET status = 'open', drawn_at = NULL, deadline = ?, reminder_sent_at = NULL WHERE id = ? AND status = 'drawn'",
+        "UPDATE editions SET status = 'open', drawn_at = NULL, deadline = ?, reminder_sent_at = NULL, gift_reminder_sent_at = NULL WHERE id = ? AND status = 'drawn'",
     )
     .bind(new_deadline)
     .bind(edition_id)

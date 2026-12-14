@@ -2,6 +2,7 @@ use super::{extract::CurrentUser, json::ApiJson};
 use crate::{
     error::{ApiError, ApiResult},
     repo::{
+        assignments,
         editions::{self, Edition, EditionStatus},
         players::PlayerRef,
     },
@@ -24,6 +25,10 @@ pub struct EditionView {
     pub participants: Vec<PlayerRef>,
     pub my_registration: Option<bool>,
     pub imported: bool,
+    /// When the gifts are handed over.
+    pub reveal_at: Option<DateTime<Utc>>,
+    /// Whether the viewer confirmed their gift. `None`: no gift to give.
+    pub my_gift_bought: Option<bool>,
 }
 
 pub async fn edition_view(
@@ -46,6 +51,12 @@ pub async fn edition_view(
             .await?,
         my_registration: editions::registration_of(&state.pool, e.id, viewer.player_id).await?,
         imported: e.imported,
+        reveal_at: e.reveal_at,
+        my_gift_bought: if e.status == EditionStatus::Drawn {
+            assignments::gift_bought_of(&state.pool, e.id, viewer.player_id).await?
+        } else {
+            None
+        },
     })
 }
 
@@ -106,7 +117,7 @@ pub async fn my_target(
     if e.status != EditionStatus::Drawn {
         return Err(not_found());
     }
-    let target = crate::repo::assignments::target_of(
+    let target = assignments::target_of(
         &state.pool,
         e.id,
         user.player_id,
@@ -114,4 +125,32 @@ pub async fn my_target(
     )
     .await?;
     target.map(Json).ok_or_else(not_found)
+}
+
+#[derive(Deserialize)]
+pub struct GiftBoughtBody {
+    pub bought: bool,
+}
+
+pub async fn put_gift_bought(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    ApiJson(body): ApiJson<GiftBoughtBody>,
+) -> ApiResult<Json<EditionView>> {
+    let e = require_current(&state).await?;
+    if e.status != EditionStatus::Drawn
+        || !assignments::set_gift_bought(
+            &state.pool,
+            e.id,
+            user.player_id,
+            body.bought,
+            state.now(),
+        )
+        .await?
+    {
+        return Err(ApiError::not_found(
+            "Pas de cadeau à offrir pour toi cette année.",
+        ));
+    }
+    Ok(Json(edition_view(&state, &e, &user).await?))
 }

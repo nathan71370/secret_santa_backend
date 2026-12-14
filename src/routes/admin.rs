@@ -80,6 +80,17 @@ fn validate_deadline(state: &AppState, deadline: DateTime<Utc>) -> ApiResult<()>
     Ok(())
 }
 
+/// The gifts are handed over after the draw.
+fn validate_reveal(reveal_at: DateTime<Utc>, deadline: DateTime<Utc>) -> ApiResult<()> {
+    if reveal_at <= deadline {
+        return Err(ApiError::bad_request(
+            "INVALID_REVEAL",
+            "La révélation doit tomber après la fin des inscriptions.",
+        ));
+    }
+    Ok(())
+}
+
 /// Rafraîchit l'instantané des comptes ayant accès à l'app.
 ///
 /// Le paramètre `AdminUser` est la garde, pas une donnée : l'annuaire se lit
@@ -135,6 +146,8 @@ pub async fn sso_users(
 pub struct CreateEdition {
     pub budget_eur: i64,
     pub deadline: DateTime<Utc>,
+    #[serde(default)]
+    pub reveal_at: Option<DateTime<Utc>>,
 }
 
 pub async fn create_edition(
@@ -144,6 +157,9 @@ pub async fn create_edition(
 ) -> ApiResult<(StatusCode, Json<EditionView>)> {
     validate_budget(body.budget_eur)?;
     validate_deadline(&state, body.deadline)?;
+    if let Some(reveal_at) = body.reveal_at {
+        validate_reveal(reveal_at, body.deadline)?;
+    }
     let year = state.current_year();
     if editions::by_year(&state.pool, year).await?.is_some() {
         return Err(ApiError::conflict(
@@ -157,6 +173,7 @@ pub async fn create_edition(
         year,
         body.budget_eur,
         body.deadline,
+        body.reveal_at,
         state.now(),
     )
     .await?;
@@ -172,6 +189,7 @@ pub async fn create_edition(
 pub struct PatchEdition {
     pub budget_eur: Option<i64>,
     pub deadline: Option<DateTime<Utc>>,
+    pub reveal_at: Option<DateTime<Utc>>,
 }
 
 pub async fn patch_edition(
@@ -180,7 +198,8 @@ pub async fn patch_edition(
     ApiJson(body): ApiJson<PatchEdition>,
 ) -> ApiResult<Json<EditionView>> {
     let e = require_current(&state).await?;
-    if e.status == EditionStatus::Drawn {
+    // Budget and deadline are frozen by the draw; the reveal date is not.
+    if e.status == EditionStatus::Drawn && (body.budget_eur.is_some() || body.deadline.is_some()) {
         return Err(ApiError::conflict(
             "EDITION_DRAWN",
             "Le tirage a déjà eu lieu.",
@@ -191,6 +210,19 @@ pub async fn patch_edition(
     }
     if let Some(deadline) = body.deadline {
         validate_deadline(&state, deadline)?;
+    }
+    // Whichever of the two dates moves, the reveal stays after the deadline.
+    if let Some(reveal_at) = body.reveal_at.or(e.reveal_at) {
+        validate_reveal(reveal_at, body.deadline.unwrap_or(e.deadline))?;
+    }
+    if let Some(reveal_at) = body.reveal_at {
+        if reveal_at <= state.now() {
+            return Err(ApiError::bad_request(
+                "INVALID_REVEAL",
+                "La révélation doit être dans le futur.",
+            ));
+        }
+        editions::update_reveal_at(&state.pool, e.id, reveal_at).await?;
     }
     if let Some(budget) = body.budget_eur {
         editions::update_budget(&state.pool, e.id, budget).await?;

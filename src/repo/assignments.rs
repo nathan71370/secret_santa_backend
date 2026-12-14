@@ -1,4 +1,5 @@
-use super::players::{self, PlayerRef, REF_COLS};
+use super::players::{self, Player, PlayerRef, REF_COLS};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::HashMap;
@@ -146,4 +147,55 @@ pub async fn editions_with_pending(pool: &SqlitePool) -> Result<Vec<i64>, sqlx::
     sqlx::query_scalar("SELECT DISTINCT edition_id FROM assignments WHERE mail_status = 'pending'")
         .fetch_all(pool)
         .await
+}
+
+/// The giver says whether their gift is bought. `false`: not a giver of this edition.
+pub async fn set_gift_bought(
+    pool: &SqlitePool,
+    edition_id: i64,
+    giver: i64,
+    bought: bool,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE assignments SET gift_bought_at = ? WHERE edition_id = ? AND giver_id = ?",
+    )
+    .bind(bought.then_some(now))
+    .bind(edition_id)
+    .bind(giver)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// `None`: not a giver of this edition.
+pub async fn gift_bought_of(
+    pool: &SqlitePool,
+    edition_id: i64,
+    giver: i64,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT gift_bought_at IS NOT NULL FROM assignments WHERE edition_id = ? AND giver_id = ?",
+    )
+    .bind(edition_id)
+    .bind(giver)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Givers who have not confirmed their gift yet.
+pub async fn givers_without_gift(
+    pool: &SqlitePool,
+    edition_id: i64,
+) -> Result<Vec<Player>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM players p
+         WHERE EXISTS (SELECT 1 FROM assignments a
+                       WHERE a.edition_id = ? AND a.giver_id = p.id AND a.gift_bought_at IS NULL)
+         ORDER BY lower(pseudo)",
+        players::COLS
+    )))
+    .bind(edition_id)
+    .fetch_all(pool)
+    .await
 }

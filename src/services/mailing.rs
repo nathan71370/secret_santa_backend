@@ -154,3 +154,31 @@ pub async fn remind(state: AppState, edition_id: i64) {
         tracing::error!(error = %e, "relance interrompue");
     }
 }
+
+/// "15 days left" mail, to the givers who have not confirmed their gift.
+pub async fn remind_gifts(state: AppState, edition_id: i64) {
+    let result: Result<(), ApiError> = async {
+        let Some(edition) = editions::by_id(&state.pool, edition_id).await? else {
+            return Ok(());
+        };
+        let Some(reveal_at) = edition.reveal_at else {
+            return Ok(());
+        };
+        for p in assignments::givers_without_gift(&state.pool, edition_id).await? {
+            let mail = templates::gift_reminder(
+                &p.email,
+                &p.pseudo,
+                edition.year,
+                reveal_at,
+                &state.config.app_url,
+            );
+            send_logged(&state, &mail, "relance cadeau").await;
+            tokio::time::sleep(state.config.mail_delay).await;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::error!(error = %e, "relance des cadeaux interrompue");
+    }
+}
